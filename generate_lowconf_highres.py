@@ -17,10 +17,14 @@ def generate_tracks_lowconf_highres(
     output_path="trajectories_final_ig.csv",
     conf_thresh=0.15,
     img_size=1920, # The High Res Magic
-    frames_to_process=200 # FULL VIDEO
+    frames_to_process=200, # FULL VIDEO
+    roi_filter=None  # Optional ROI filter: {'y_min': 899, 'y_max': 1065} or None to disable
 ):
     print(f"🚀 Starting Tracking: LowConf({conf_thresh}) + HighRes({img_size})...")
-    print(f"   Region: Ground Truth Lane Only (Y=899-1065)")
+    if roi_filter:
+        print(f"   Region: Y={roi_filter.get('y_min', 0)}-{roi_filter.get('y_max', 9999)}")
+    else:
+        print(f"   Region: Full Frame (No ROI Filter)")
     print(f"   Model: {model_path}")
     
     model = YOLO(model_path)
@@ -58,16 +62,21 @@ def generate_tracks_lowconf_highres(
                     cx = (x1 + x2) / 2
                     cy = (y1 + y2) / 2
                     
-                    # FILTER: Only keep detections in the Ground Truth Lane
-                    if 899 <= cy <= 1065:
-                        tracks.append({
-                            "Frame": frame_idx,
-                            "VehicleID": int(track_id),
-                            "Class": int(cls),
-                            "X_pixel": cx,
-                            "Y_pixel": cy,
-                            "Time": frame_idx / 30.0
-                        })
+                    # Apply ROI filter if provided
+                    if roi_filter:
+                        y_min = roi_filter.get('y_min', 0)
+                        y_max = roi_filter.get('y_max', 9999)
+                        if not (y_min <= cy <= y_max):
+                            continue
+                    
+                    tracks.append({
+                        "Frame": frame_idx,
+                        "VehicleID": int(track_id),
+                        "Class": int(cls),
+                        "X_pixel": cx,
+                        "Y_pixel": cy,
+                        "Time": frame_idx / 30.0
+                    })
                     
             frame_idx += 1
             pbar.update(1)

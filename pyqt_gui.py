@@ -283,12 +283,12 @@ class TrafficAnalysisGUI(QMainWindow):
         # Control buttons
         button_layout = QHBoxLayout()
         
-        self.load_btn = QPushButton("📁 Load Video")
+        self.load_btn = QPushButton("[▶] Load Video")
         self.load_btn.setStyleSheet(self.button_style("#3498db"))
         self.load_btn.clicked.connect(self.load_video)
         button_layout.addWidget(self.load_btn)
         
-        self.local_videos_btn = QPushButton("📂 Local Videos")
+        self.local_videos_btn = QPushButton("[≡] Local Videos")
         self.local_videos_btn.setStyleSheet(self.button_style("#9b59b6"))
         self.local_videos_btn.clicked.connect(self.show_local_videos)
         button_layout.addWidget(self.local_videos_btn)
@@ -334,7 +334,7 @@ class TrafficAnalysisGUI(QMainWindow):
         right_panel.setLayout(right_layout)
         
         # Video selector
-        video_label = QLabel("📹 Current Video:")
+        video_label = QLabel("[●] Current Video:")
         video_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
         right_layout.addWidget(video_label)
         
@@ -518,13 +518,23 @@ class TrafficAnalysisGUI(QMainWindow):
             self.current_frame_idx = 0
             
             self.video_name_label.setText(f"{Path(file_path).name}\n{width}x{height}, {self.fps:.1f} fps, {self.total_frames} frames")
-            self.status_label.setText(f"✓ Video loaded successfully: {self.total_frames} frames")
+            
+            # Register video with API server
+            try:
+                filename = Path(file_path).name
+                response = requests.post(f"{API_BASE}/api/use-local/{filename}", json={'path': str(file_path)}, timeout=5)
+                if response.status_code == 200:
+                    self.status_label.setText(f"✓ Video loaded and registered: {self.total_frames} frames")
+                else:
+                    self.status_label.setText(f"✓ Video loaded locally: {self.total_frames} frames (API registration failed)")
+            except:
+                self.status_label.setText(f"✓ Video loaded locally: {self.total_frames} frames (API offline)")
             
             self.load_frame(0)
             
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to load video:\n{str(e)}")
-            self.status_label.setText(f"❌ Error: {str(e)}")
+            self.status_label.setText(f"[✗] Error: {str(e)}")
             
     def load_frame(self, frame_idx):
         """Load and display a specific frame"""
@@ -619,7 +629,7 @@ class TrafficAnalysisGUI(QMainWindow):
         
     def on_analysis_progress(self, message):
         """Handle analysis progress updates"""
-        self.status_label.setText(f"🔄 {message}")
+        self.status_label.setText(f"[▸] {message}")
         
     def on_analysis_finished(self, results):
         """Handle analysis completion"""
@@ -710,7 +720,7 @@ class TrafficAnalysisGUI(QMainWindow):
         self.progress_bar.setVisible(False)
         self.analyze_btn.setEnabled(True)
         QMessageBox.critical(self, "Analysis Error", error_message)
-        self.status_label.setText(f"❌ {error_message}")
+        self.status_label.setText(f"[✗] {error_message}")
         
     def populate_vehicle_list(self):
         """Populate the vehicle list from tracks data"""
@@ -805,7 +815,7 @@ class TrafficAnalysisGUI(QMainWindow):
         
         self.vehicle_info_label.setText(
             f"🚗 Vehicle {vehicle_id}\n"
-            f"📊 Frames: {first_frame} → {last_frame} ({num_frames} total)\n"
+            f"[i] Frames: {first_frame} → {last_frame} ({num_frames} total)\n"
             f"📍 Trajectory: {len(trajectory)} points\n"
             f"💚 Trajectory shown in MAGENTA on video"
         )

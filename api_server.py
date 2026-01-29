@@ -87,8 +87,15 @@ def list_local_videos():
 @app.route('/api/use-local/<filename>', methods=['POST'])
 def use_local_video(filename):
     """Use a local video file without uploading"""
-    local_video_dir = Path(r'C:\Users\sakth\Documents\traffique_footage')
-    filepath = local_video_dir / filename
+    # Check if a custom path is provided in the request body
+    data = request.json or {}
+    custom_path = data.get('path')
+    
+    if custom_path:
+        filepath = Path(custom_path)
+    else:
+        local_video_dir = Path(r'C:\Users\sakth\Documents\traffique_footage')
+        filepath = local_video_dir / filename
     
     if not filepath.exists():
         return jsonify({'error': 'Video not found'}), 404
@@ -236,11 +243,11 @@ def analyze():
 
     try:
         # Setup paths
-        model_path = r"C:\Users\srini\Downloads\visdrone_finetuned.pt"
+        model_path = r"visdrone_finetuned.pt"
         if not Path(model_path).exists():
             model_path = "yolov8n.pt"
         
-        print(f"🚀 Processing FULL VIDEO with LowConf({confidence}) + HighRes(1920)")
+        print(f"[►] Processing FULL VIDEO with LowConf({confidence}) + HighRes(1920)")
         
         # Get video info
         cap = cv2.VideoCapture(str(filepath))
@@ -262,7 +269,8 @@ def analyze():
             output_path=str(csv_path),
             conf_thresh=confidence,
             img_size=1920,
-            frames_to_process=total_frames
+            frames_to_process=total_frames,
+            roi_filter=None  # No ROI filter - let polygon filtering happen after
         )
         
         # Load the CSV
@@ -270,7 +278,7 @@ def analyze():
             return jsonify({'error': 'Tracking failed - no output generated'}), 500
         
         df = pd.read_csv(csv_path)
-        print(f"✅ Loaded {len(df)} detections from full video")
+        print(f"[✓] Loaded {len(df)} detections from full video")
         
         # Apply polygon filtering if provided
         if polygon:
@@ -467,7 +475,7 @@ def vehicle_trajectory():
         _, buffer = cv2.imencode('.jpg', vis, [cv2.IMWRITE_JPEG_QUALITY, 95])
         trajectory_image = base64.b64encode(buffer).decode('utf-8')
         
-        print(f"✅ Generated trajectory for vehicle #{vehicle_id}: {len(trajectory)} points")
+        print(f"[✓] Generated trajectory for vehicle #{vehicle_id}: {len(trajectory)} points")
         
         return jsonify({
             'success': True,
@@ -744,7 +752,7 @@ def analyze_multi_camera():
             return jsonify({'error': 'No cameras provided'}), 400
         
         print(f"\n{'='*60}")
-        print(f"🎬 MULTI-CAMERA ANALYSIS")
+        print(f"[SYSTEM] MULTI-CAMERA ANALYSIS")
         print(f"{'='*60}")
         print(f"Cameras: {len(cameras)}")
         print(f"Time window: {time_window}s")
@@ -755,7 +763,7 @@ def analyze_multi_camera():
         camera_results = []
         
         for idx, camera in enumerate(cameras):
-            print(f"\n📹 Processing Camera {idx + 1}/{len(cameras)}: {camera['camera_id']}")
+            print(f"\n[►] Processing Camera {idx + 1}/{len(cameras)}: {camera['camera_id']}")
             
             video_path = camera.get('video_path') or camera.get('local_path')
             if not video_path:
@@ -772,10 +780,10 @@ def analyze_multi_camera():
                 video_file = local_video_dir / video_path
             
             if not video_file.exists():
-                print(f"   ❌ Video not found: {video_path}")
+                print(f"   [✗] Video not found: {video_path}")
                 continue
             
-            print(f"   📁 Using video: {video_file}")
+            print(f"   [file] Using video: {video_file}")
             
             # Initialize analyzer for this camera
             cam_analyzer = VehicleAnalyzer(
@@ -805,7 +813,7 @@ def analyze_multi_camera():
                     start_x, start_y = detection['start_position']
                     end_x, end_y = detection['end_position']
                 else:
-                    print(f"⚠️ Detection missing position data: {detection.keys()}")
+                    print(f"[!] Detection missing position data: {detection.keys()}")
                     continue
                 
                 # Transform start and end positions
@@ -861,7 +869,7 @@ def analyze_multi_camera():
                 'annotated_frame': base64.b64encode(cv2.imencode('.jpg', annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 90])[1]).decode('utf-8') if annotated_frame is not None else None
             })
             
-            print(f"   ✅ Camera {camera['camera_id']}: {len(analytics)} vehicles detected")
+            print(f"   [✓] Camera {camera['camera_id']}: {len(analytics)} vehicles detected")
         
         # Fuse detections (simple spatial clustering for now)
         fused_detections = fuse_detections(all_detections, spatial_threshold=2.0)  # 2 meters
@@ -887,7 +895,7 @@ def analyze_multi_camera():
         cross_camera_tracks = len([d for d in fused_detections if len(d.get('cameras_seen', [])) > 1])
         
         print(f"\n{'='*60}")
-        print(f"✅ FUSION COMPLETE")
+        print(f"[✓] FUSION COMPLETE")
         print(f"   Total unique vehicles: {len(fused_detections)}")
         print(f"   Cross-camera tracks: {cross_camera_tracks}")
         print(f"   CSV saved: {csv_path}")
@@ -1136,7 +1144,7 @@ def detect_overlap():
         })
         
     except Exception as e:
-        print(f"❌ Overlap detection error: {str(e)}")
+        print(f"[✗] Overlap detection error: {str(e)}")
         import traceback
         traceback.print_exc()
         return jsonify({'error': str(e)}), 500
@@ -1144,7 +1152,7 @@ def detect_overlap():
 
 if __name__ == '__main__':
     print("="*60)
-    print("🚀 VEHICLE ANALYTICS API SERVER")
+    print("[SYSTEM] VEHICLE ANALYTICS API SERVER")
     print("="*60)
     print("\nEndpoints:")
     print("  POST /api/upload - Upload video")
