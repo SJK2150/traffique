@@ -7,8 +7,11 @@ sahi
 huggingface_hub
 flask
 flask-cors
+requests
+PyQt5
 label-studio
 label-studio-converter
 Pillow
 PyYAML
 tqdm
+pyinstaller

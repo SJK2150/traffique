@@ -27,12 +27,27 @@ from utils.trajectory import smooth_kalman, median_filter, linear_interpolate
 # Import the tracking method from generate_lowconf_highres
 from generate_lowconf_highres import generate_tracks_lowconf_highres
 
+
+def get_base_dir():
+    """Return the writable application directory for source and frozen runs."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def resolve_model_path(filename: str) -> Path:
+    """Resolve a model file from the application directory."""
+    return BASE_DIR / filename
+
 app = Flask(__name__)
 CORS(app)  # Enable CORS for React frontend
 
 # Configuration
-UPLOAD_FOLDER = Path('uploads')
-UPLOAD_FOLDER.mkdir(exist_ok=True)
+BASE_DIR = get_base_dir()
+UPLOAD_FOLDER = BASE_DIR / 'uploads'
+UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+OUTPUT_FOLDER = BASE_DIR / 'output'
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 ALLOWED_EXTENSIONS = {'mp4', 'avi', 'mov', 'mkv'}
 
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
@@ -46,6 +61,20 @@ analyzer = None
 # Key: (filename, start_frame, end_frame, confidence)
 # Value: (tracks_data, timestamp)
 tracking_cache = {}
+
+# VisDrone class mapping
+CLASS_NAMES = {
+    0: 'pedestrian',
+    1: 'people',
+    2: 'bicycle',
+    3: 'car',
+    4: 'van',
+    5: 'truck',
+    6: 'tricycle',
+    7: 'awning-tricycle',
+    8: 'bus',
+    9: 'motor'
+}
 
 
 def allowed_file(filename):
@@ -243,9 +272,9 @@ def analyze():
 
     try:
         # Setup paths
-        model_path = r"visdrone_finetuned.pt"
-        if not Path(model_path).exists():
-            model_path = "yolov8n.pt"
+        model_path = resolve_model_path("visdrone_finetuned.pt")
+        if not model_path.exists():
+            model_path = resolve_model_path("yolov8n.pt")
         
         print(f"[►] Processing FULL VIDEO with LowConf({confidence}) + HighRes(1920)")
         
@@ -256,8 +285,7 @@ def analyze():
         cap.release()
         
         # Setup output
-        output_dir = Path('output')
-        output_dir.mkdir(exist_ok=True)
+        output_dir = OUTPUT_FOLDER
         csv_path = output_dir / f'vehicle_tracks_{Path(filename).stem}.csv'
         
         print(f"   Total frames: {total_frames}")
@@ -316,10 +344,13 @@ def analyze():
             bbox = row['BBox']
             if isinstance(bbox, str):
                 bbox = ast.literal_eval(bbox)
+            class_idx = int(row['Class'])
+            class_name = CLASS_NAMES.get(class_idx, 'unknown')
             vehicles_on_frame.append({
                 'vehicle_id': int(row['VehicleID']),
                 'bbox': bbox,
-                'class': int(row['Class'])
+                'class': class_idx,
+                'class_name': class_name
             })
         
         # Draw frame with GREEN BOXES
@@ -344,9 +375,11 @@ def analyze():
                 x1, y1, x2, y2 = [int(x) for x in v['bbox']]
                 cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 0), 3)
                 
-                label = f"ID:{v['vehicle_id']}"
+                # Include class name in label
+                class_name = v.get('class_name', 'unknown')
+                label = f"ID:{v['vehicle_id']} {class_name}"
                 (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-                cv2.rectangle(vis, (x1, y1 - 25), (x1 + 70, y1), (0, 255, 0), -1)
+                cv2.rectangle(vis, (x1, y1 - 25), (x1 + w + 10, y1), (0, 255, 0), -1)
                 cv2.putText(vis, label, (x1 + 5, y1 - 7),
                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
             
@@ -390,7 +423,7 @@ def vehicle_trajectory():
     # Read the CSV file for this video
     import pandas as pd
     csv_path = None
-    for csv_file in sorted(Path('output').glob(f'vehicle_tracks_frame_*.csv'), key=lambda x: x.stat().st_mtime, reverse=True):
+    for csv_file in sorted(OUTPUT_FOLDER.glob(f'vehicle_tracks_frame_*.csv'), key=lambda x: x.stat().st_mtime, reverse=True):
         csv_path = csv_file
         break
     
@@ -506,7 +539,7 @@ def frame_vehicles():
     # Read the most recent CSV file
     import pandas as pd
     csv_path = None
-    for csv_file in sorted(Path('output').glob(f'vehicle_tracks_frame_*.csv'), key=lambda x: x.stat().st_mtime, reverse=True):
+    for csv_file in sorted(OUTPUT_FOLDER.glob(f'vehicle_tracks_frame_*.csv'), key=lambda x: x.stat().st_mtime, reverse=True):
         csv_path = csv_file
         break
     
@@ -875,8 +908,7 @@ def analyze_multi_camera():
         fused_detections = fuse_detections(all_detections, spatial_threshold=2.0)  # 2 meters
         
         # Generate fused CSV
-        output_dir = Path('output')
-        output_dir.mkdir(exist_ok=True)
+        output_dir = OUTPUT_FOLDER
         csv_path = output_dir / 'multicamera_analytics.csv'
         
         import pandas as pd

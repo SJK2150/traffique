@@ -26,8 +26,34 @@ from PIL import Image as PILImage
 
 
 API_BASE = "http://localhost:5000"
-UPLOAD_FOLDER = Path("uploads")
-UPLOAD_FOLDER.mkdir(exist_ok=True)
+
+# VisDrone class mapping
+CLASS_NAMES = {
+    0: 'pedestrian',
+    1: 'people',
+    2: 'bicycle',
+    3: 'car',
+    4: 'van',
+    5: 'truck',
+    6: 'tricycle',
+    7: 'awning-tricycle',
+    8: 'bus',
+    9: 'motor'
+}
+
+
+def get_base_dir():
+    """Return the writable application directory for source and frozen runs."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+BASE_DIR = get_base_dir()
+UPLOAD_FOLDER = BASE_DIR / "uploads"
+UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+OUTPUT_FOLDER = BASE_DIR / "output"
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 
 class VideoCanvas(QLabel):
@@ -119,8 +145,10 @@ class VideoCanvas(QLabel):
             color = (0, 255, 255)  # Yellow
             cv2.rectangle(frame_copy, (int(x1), int(y1)), (int(x2), int(y2)), color, 2)
             
-            # Draw label
-            label = f"ID:{vehicle_id} {conf:.2f}"
+            # Draw label (include class if available)
+            cls = vehicle.get('class', '')
+            cls_text = f" [{cls}]" if cls and cls not in (None, '', 'nan') else ''
+            label = f"ID:{vehicle_id}{cls_text} {conf:.2f}"
             (w, h), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
             cv2.rectangle(frame_copy, (int(x1), int(y1) - h - 5), (int(x1) + w, int(y1)), color, -1)
             cv2.putText(frame_copy, label, (int(x1), int(y1) - 3), 
@@ -650,8 +678,8 @@ class TrafficAnalysisGUI(QMainWindow):
             # Try multiple paths
             possible_paths = [
                 Path(tracks_file),  # Direct path
-                Path("output") / Path(tracks_file).name,  # Output folder
-                Path("output") / tracks_file,  # Output with relative path
+                OUTPUT_FOLDER / Path(tracks_file).name,  # Output folder
+                OUTPUT_FOLDER / tracks_file,  # Output with relative path
                 Path(".") / tracks_file,  # Current directory
             ]
             
@@ -686,6 +714,14 @@ class TrafficAnalysisGUI(QMainWindow):
                             self.tracks_data['bbox_y2'] = bbox_data.apply(lambda x: x[3])
                         
                         self.tracks_data['confidence'] = 0.5  # Default confidence
+                        # Map class indices to class names
+                        if 'Class' in self.tracks_data.columns:
+                            self.tracks_data['class'] = self.tracks_data['Class'].apply(
+                                lambda x: CLASS_NAMES.get(int(x), f'class_{int(x)}')
+                            )
+                        else:
+                            # Ensure column exists to avoid KeyErrors later
+                            self.tracks_data['class'] = ''
                     
                     if 'track_id' in self.tracks_data.columns:
                         self.populate_vehicle_list()
@@ -699,7 +735,7 @@ class TrafficAnalysisGUI(QMainWindow):
                     self.status_label.setText(f"⚠ Failed to load tracks: {str(e)}")
             else:
                 # List output folder contents for debugging
-                output_dir = Path("output")
+                output_dir = OUTPUT_FOLDER
                 if output_dir.exists():
                     files = list(output_dir.glob("*.csv"))
                     print(f"CSV files in output folder: {[f.name for f in files]}")
@@ -711,7 +747,51 @@ class TrafficAnalysisGUI(QMainWindow):
             # Maybe the data is embedded in the response?
             if 'vehicles' in results:
                 print(f"Found 'vehicles' in results: {len(results['vehicles'])} vehicles")
-                self.status_label.setText(f"⚠ No CSV file but found {len(results['vehicles'])} vehicles in response")
+                # Populate current frame vehicles from API response (quick mode)
+                vehicles = results.get('vehicles', [])
+                self.canvas.current_frame_vehicles = []
+                for v in vehicles:
+                    # API uses 'id', 'bbox', 'confidence', and may include 'class_name' or 'class'
+                    vid = int(v.get('vehicle_id') or v.get('id') or v.get('vehicle_id', -1))
+                    bbox = v.get('bbox')
+                    # If bbox is a string, try to eval
+                    if isinstance(bbox, str):
+                        try:
+                            import ast
+                            bbox = ast.literal_eval(bbox)
+                        except:
+                            bbox = bbox
+
+                    cls = v.get('class_name') or v.get('class') or ''
+                    conf = float(v.get('confidence', 0.0))
+                    self.canvas.current_frame_vehicles.append({
+                        'id': vid,
+                        'bbox': bbox,
+                        'confidence': conf,
+                        'class': cls
+                    })
+
+                # If API returned an annotated frame image, display it
+                vis_b64 = results.get('annotated_frame') or results.get('visualization')
+                if vis_b64:
+                    try:
+                        img_bytes = base64.b64decode(vis_b64)
+                        nparr = np.frombuffer(img_bytes, np.uint8)
+                        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+                        if img is not None:
+                            self.canvas.set_frame(img)
+                    except Exception:
+                        pass
+
+                # Populate vehicle list with temporary entries
+                self.vehicle_list.clear()
+                for v in self.canvas.current_frame_vehicles:
+                    vid = v.get('id')
+                    item = QListWidgetItem(f"🚗 Vehicle {vid} (1 frame)")
+                    item.setData(Qt.UserRole, int(vid))
+                    self.vehicle_list.addItem(item)
+
+                self.status_label.setText(f"✓ Quick analysis complete: {len(self.canvas.current_frame_vehicles)} vehicles")
             else:
                 self.status_label.setText(f"⚠ No tracks data. Response keys: {list(results.keys())}")
             
@@ -732,18 +812,19 @@ class TrafficAnalysisGUI(QMainWindow):
         # Get unique vehicles and count frames for each
         unique_vehicles = self.tracks_data['track_id'].unique()
         
-        # Build list of (vehicle_id, num_frames) and sort by num_frames descending
+        # Build list of (vehicle_id, num_frames, class_name) and sort by num_frames descending
         vehicle_frame_counts = []
         for vehicle_id in unique_vehicles:
             vehicle_tracks = self.tracks_data[self.tracks_data['track_id'] == vehicle_id]
             num_frames = len(vehicle_tracks)
-            vehicle_frame_counts.append((vehicle_id, num_frames))
+            class_name = vehicle_tracks['class'].iloc[0] if len(vehicle_tracks) > 0 and 'class' in vehicle_tracks.columns else 'unknown'
+            vehicle_frame_counts.append((vehicle_id, num_frames, class_name))
         
         # Sort by num_frames (descending), then by vehicle_id
         vehicle_frame_counts.sort(key=lambda x: (-x[1], x[0]))
         
-        for vehicle_id, num_frames in vehicle_frame_counts:
-            item = QListWidgetItem(f"🚗 Vehicle {vehicle_id} ({num_frames} frames)")
+        for vehicle_id, num_frames, class_name in vehicle_frame_counts:
+            item = QListWidgetItem(f"🚗 Vehicle {vehicle_id} [{class_name}] ({num_frames} frames)")
             item.setData(Qt.UserRole, int(vehicle_id))
             self.vehicle_list.addItem(item)
             
@@ -761,7 +842,8 @@ class TrafficAnalysisGUI(QMainWindow):
             vehicle = {
                 'id': int(row['track_id']),
                 'bbox': [row['bbox_x1'], row['bbox_y1'], row['bbox_x2'], row['bbox_y2']],
-                'confidence': row.get('confidence', 0.5)
+                'confidence': row.get('confidence', 0.5),
+                'class': row.get('class', '')
             }
             self.canvas.current_frame_vehicles.append(vehicle)
             

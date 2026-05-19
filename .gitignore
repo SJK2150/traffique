@@ -60,6 +60,10 @@ D2F1_lclF_v.csv
 *.mp4
 *.avi
 *.pt
+*.xlsx
+*.log
+*.path
+*.ps1
 *.csv
 !D2F1_lclF_v.csv
 traffique_footage/
@@ -67,3 +71,8 @@ visdrone_finetuned/
 runs/
 mydata/
 label_studio_data/
+output/
+uploads/
+out_dist/
+out_build/
+out_spec/

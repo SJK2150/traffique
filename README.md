@@ -28,6 +28,27 @@ python api_server.py
 ```
 Backend runs at `http://localhost:5000`
 
+### Packaged App (EXE)
+
+To run the GUI and backend from one executable:
+
+1. Install the build tool:
+```bash
+pip install pyinstaller
+```
+
+2. Build the app:
+```bash
+pyinstaller --noconsole --onedir --name TrafficAnalysisApp --add-data "visdrone_finetuned.pt;." --add-data "yolov8n.pt;." main.py
+```
+
+3. Run the app from:
+```bash
+dist/TrafficAnalysisApp/TrafficAnalysisApp.exe
+```
+
+The launcher starts the Flask server automatically, waits for `/api/health`, then opens the PyQt GUI.
+
 ### Frontend Setup
 
 1. **Install packages**
